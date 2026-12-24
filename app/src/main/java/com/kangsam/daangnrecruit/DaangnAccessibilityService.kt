@@ -34,6 +34,7 @@ import com.kangsam.daangnrecruit.sync.ScreenChatRoom
 import com.kangsam.daangnrecruit.sync.ScreenDriver
 import com.kangsam.daangnrecruit.sync.ScreenImport
 import com.kangsam.daangnrecruit.sync.Snapshot
+import com.kangsam.daangnrecruit.sync.StopGate
 import com.kangsam.daangnrecruit.sync.SyncRunner
 import com.kangsam.daangnrecruit.sync.UiNode
 import com.kangsam.daangnrecruit.sync.UiTree
@@ -69,6 +70,9 @@ class DaangnAccessibilityService : AccessibilityService(), ScreenDriver {
     private var lastSignature = ""
     private var lastReadAt = 0L
     private var banner: TextView? = null
+
+    // 앱이 당근을 다룰 때 쓰는 손 — '전체 멈춤'이면 도는 중에도 읽기·누르기·쓰기를 막음
+    private val hands = StopGate(this) { FeatureSettings.isOn(applicationContext, FeatureSettings.ALL_STOP) }
 
     /** 지금 앱이 당근을 다루는 중인지 (가져오기·드라이런·실제 발송 시험 — 한 번에 하나만, 그동안 사람이 연 화면 읽기는 쉼) */
     @Volatile
@@ -152,6 +156,7 @@ class DaangnAccessibilityService : AccessibilityService(), ScreenDriver {
     }
 
     private fun readScreen() {
+        if (!DaangnSync.canRun(this)) return // 기다리는 1초 사이에 '전체 멈춤'이 켜졌을 수 있음
         val screen = runCatching { current()?.let { ScreenImport.read(it.nodes) } }
             .onFailure { saveError("화면 읽기", it) }
             .getOrNull() ?: return
@@ -192,7 +197,7 @@ class DaangnAccessibilityService : AccessibilityService(), ScreenDriver {
                 return@launch
             }
             showBanner(SYNC_BANNER)
-            val runner = SyncRunner(this@DaangnAccessibilityService, db, ZoneId.systemDefault(),
+            val runner = SyncRunner(hands, db, ZoneId.systemDefault(),
                 say = { line ->
                     DaangnSync.say(line)
                     banner?.text = "$SYNC_BANNER\n$line"
@@ -230,7 +235,7 @@ class DaangnAccessibilityService : AccessibilityService(), ScreenDriver {
                 return@launch
             }
             showBanner(DRY_BANNER)
-            val runner = FirstMessageDryRun(this@DaangnAccessibilityService, db, applicantId,
+            val runner = FirstMessageDryRun(hands, db, applicantId,
                 say = { line ->
                     DaangnReply.say(line)
                     banner?.text = "$DRY_BANNER\n$line"
@@ -259,7 +264,7 @@ class DaangnAccessibilityService : AccessibilityService(), ScreenDriver {
             }
             val title = if (config.mode == LiveGate.Mode.LIVE) LIVE_BANNER else REHEARSAL_BANNER
             showBanner(title)
-            val turn = LiveTurn(this@DaangnAccessibilityService, db, config, applicantId,
+            val turn = LiveTurn(hands, db, config, applicantId,
                 say = { line ->
                     LiveReply.say(line)
                     banner?.text = "$title\n$line"
